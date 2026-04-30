@@ -5,6 +5,7 @@
 
 #include "common.h"
 #include "services/database/db_manager.h"
+#include "services/database/migrations.h"
 #include "ui/windows/main_window.h"
 
 static void on_activate(GtkApplication *app, gpointer user_data) {
@@ -22,6 +23,10 @@ static void on_shutdown(GtkApplication *app, gpointer user_data) {
 int application_run(int argc, char **argv) {
     if (!db_manager_open(DB_FILENAME)) {
         fprintf(stderr, "failed to open database: %s\n", DB_FILENAME);
+        return 1;
+    }
+    if (!migrations_run()) {
+        db_manager_close();
         return 1;
     }
 
