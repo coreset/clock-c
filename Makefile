@@ -30,6 +30,11 @@ else
     SQLITE_LIBS := -lsqlite3
 endif
 
+# Linux: libevdev for system-wide keystroke capture.
+ifeq ($(PLATFORM),linux)
+    PKGS += libevdev
+endif
+
 # ---- Project layout -----------------------------------------------------
 SRC_DIR     := src
 INC_DIR     := include
@@ -44,14 +49,24 @@ else
     TARGET := $(BIN_DIR)/$(TARGET_NAME)
 endif
 
-# Recursively collect every .c under src/
-SRCS := $(shell find $(SRC_DIR) -name '*.c')
+# Recursively collect every .c under src/. Filter out files whose name ends
+# in _<other-platform>.c so platform-specific sources only build on their
+# target. Convention: keystroke_listener_linux.c, foo_macos.c, bar_windows.c.
+ALL_SRCS         := $(shell find $(SRC_DIR) -name '*.c')
+PLATFORM_SUFFIXES := linux macos windows
+OTHER_PLATFORMS  := $(filter-out $(PLATFORM),$(PLATFORM_SUFFIXES))
+EXCLUDED_SRCS    := $(foreach p,$(OTHER_PLATFORMS),$(filter %_$(p).c,$(ALL_SRCS)))
+SRCS := $(filter-out $(EXCLUDED_SRCS),$(ALL_SRCS))
 OBJS := $(SRCS:$(SRC_DIR)/%.c=$(OBJ_DIR)/%.o)
 DEPS := $(OBJS:.o=.d)
 
 # ---- Flags --------------------------------------------------------------
 WARN     := -Wall -Wextra
 INCLUDES := -I$(INC_DIR) -I$(SRC_DIR)
+# Fail loudly if any required pkg is missing, instead of silently producing
+# an empty -I/-l list (which masks the real error with a confusing one).
+$(foreach p,$(PKGS),$(if $(shell $(PKGCONF) --exists $(p) && echo y),,$(error pkg-config can't find '$(p)' — install its -dev/-devel package)))
+
 PKG_CFLAGS := $(shell $(PKGCONF) --cflags $(PKGS))
 PKG_LIBS   := $(shell $(PKGCONF) --libs   $(PKGS))
 

@@ -6,6 +6,7 @@
 #include "common.h"
 #include "controllers/todo_controller.h"
 #include "models/todo.h"
+#include "ui/widgets/tracker_view.h"
 
 typedef struct {
     GtkWidget *list_box;
@@ -115,19 +116,12 @@ static void on_entry_activate(GtkEntry *entry, gpointer user_data) {
     submit_entry(user_data);
 }
 
-GtkWidget *main_window_new(GtkApplication *app) {
-    GtkWidget *window = gtk_application_window_new(app);
-    gtk_window_set_title(GTK_WINDOW(window), APP_NAME);
-    gtk_window_set_default_size(GTK_WINDOW(window), 480, 600);
-
-    GtkWidget *header = gtk_header_bar_new();
-    gtk_window_set_titlebar(GTK_WINDOW(window), header);
-
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_margin_top(root, 12);
-    gtk_widget_set_margin_bottom(root, 12);
-    gtk_widget_set_margin_start(root, 12);
-    gtk_widget_set_margin_end(root, 12);
+static GtkWidget *build_todo_view(GtkWidget *window) {
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_margin_top(page, 12);
+    gtk_widget_set_margin_bottom(page, 12);
+    gtk_widget_set_margin_start(page, 12);
+    gtk_widget_set_margin_end(page, 12);
 
     GtkWidget *input_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 
@@ -156,10 +150,8 @@ GtkWidget *main_window_new(GtkApplication *app) {
 
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), list_box);
 
-    gtk_box_append(GTK_BOX(root), input_row);
-    gtk_box_append(GTK_BOX(root), scroll);
-
-    gtk_window_set_child(GTK_WINDOW(window), root);
+    gtk_box_append(GTK_BOX(page), input_row);
+    gtk_box_append(GTK_BOX(page), scroll);
 
     InputCtx *input_ctx = g_new0(InputCtx, 1);
     input_ctx->entry    = entry;
@@ -170,5 +162,45 @@ GtkWidget *main_window_new(GtkApplication *app) {
     g_signal_connect(entry,   "activate", G_CALLBACK(on_entry_activate), input_ctx);
 
     refresh_list(list_box);
+    return page;
+}
+
+static GtkWidget *build_placeholder_view(const char *text) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+
+    GtkWidget *label = gtk_label_new(text);
+    gtk_widget_add_css_class(label, "dim-label");
+    gtk_widget_add_css_class(label, "title-2");
+
+    gtk_box_append(GTK_BOX(box), label);
+    return box;
+}
+
+GtkWidget *main_window_new(GtkApplication *app) {
+    GtkWidget *window = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(window), APP_NAME);
+    gtk_window_set_default_size(GTK_WINDOW(window), 520, 640);
+
+    GtkWidget *header = gtk_header_bar_new();
+    gtk_window_set_titlebar(GTK_WINDOW(window), header);
+
+    GtkWidget *stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(stack),
+                                  GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+
+    gtk_stack_add_titled(GTK_STACK(stack), build_todo_view(window),
+                         "todos", "Todos");
+    gtk_stack_add_titled(GTK_STACK(stack), build_placeholder_view("Timer — coming soon"),
+                         "timer", "Timer");
+    gtk_stack_add_titled(GTK_STACK(stack), tracker_view_new(window),
+                         "tracker", "Tracker");
+
+    GtkWidget *switcher = gtk_stack_switcher_new();
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(stack));
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), switcher);
+
+    gtk_window_set_child(GTK_WINDOW(window), stack);
     return window;
 }
