@@ -6,6 +6,7 @@
 #include "common.h"
 #include "controllers/todo_controller.h"
 #include "models/todo.h"
+#include "ui/widgets/timer_view.h"
 #include "ui/widgets/tracker_view.h"
 
 typedef struct {
@@ -20,17 +21,26 @@ typedef struct {
 
 static void refresh_list(GtkWidget *list_box);
 
+/* Refresh the Todos list AND the mirrored Timer list (if it's been built). */
+static void refresh_all(GtkWidget *list_box) {
+    refresh_list(list_box);
+    GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(list_box));
+    if (!root) return;
+    GtkWidget *timer_view = g_object_get_data(G_OBJECT(root), "timer-view-widget");
+    if (timer_view) timer_view_refresh(timer_view);
+}
+
 static void on_check_toggled(GtkCheckButton *check, gpointer user_data) {
     RowContext *ctx = user_data;
     todo_controller_set_done(ctx->todo_id, gtk_check_button_get_active(check));
-    refresh_list(ctx->list_box);
+    refresh_all(ctx->list_box);
 }
 
 static void on_delete_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     RowContext *ctx = user_data;
     todo_controller_remove(ctx->todo_id);
-    refresh_list(ctx->list_box);
+    refresh_all(ctx->list_box);
 }
 
 static GtkWidget *build_row(GtkWidget *list_box, const Todo *todo) {
@@ -102,7 +112,7 @@ static void submit_entry(InputCtx *ctx) {
     const char *text = gtk_entry_buffer_get_text(buf);
     if (todo_controller_add(text) > 0) {
         gtk_entry_buffer_set_text(buf, "", -1);
-        refresh_list(ctx->list_box);
+        refresh_all(ctx->list_box);
     }
 }
 
@@ -165,19 +175,6 @@ static GtkWidget *build_todo_view(GtkWidget *window) {
     return page;
 }
 
-static GtkWidget *build_placeholder_view(const char *text) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
-    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
-
-    GtkWidget *label = gtk_label_new(text);
-    gtk_widget_add_css_class(label, "dim-label");
-    gtk_widget_add_css_class(label, "title-2");
-
-    gtk_box_append(GTK_BOX(box), label);
-    return box;
-}
-
 GtkWidget *main_window_new(GtkApplication *app) {
     GtkWidget *window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), APP_NAME);
@@ -192,8 +189,11 @@ GtkWidget *main_window_new(GtkApplication *app) {
 
     gtk_stack_add_titled(GTK_STACK(stack), build_todo_view(window),
                          "todos", "Todos");
-    gtk_stack_add_titled(GTK_STACK(stack), build_placeholder_view("Timer — coming soon"),
-                         "timer", "Timer");
+
+    GtkWidget *timer_view = timer_view_new();
+    gtk_stack_add_titled(GTK_STACK(stack), timer_view, "timer", "Timer");
+    g_object_set_data(G_OBJECT(window), "timer-view-widget", timer_view);
+
     gtk_stack_add_titled(GTK_STACK(stack), tracker_view_new(window),
                          "tracker", "Tracker");
 
