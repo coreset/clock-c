@@ -28,6 +28,8 @@ static void refresh_all(GtkWidget *list_box) {
     if (!root) return;
     GtkWidget *timer_view = g_object_get_data(G_OBJECT(root), "timer-view-widget");
     if (timer_view) timer_view_refresh(timer_view);
+    GtkWidget *tracker_view = g_object_get_data(G_OBJECT(root), "tracker-view-widget");
+    if (tracker_view) tracker_view_refresh(tracker_view);
 }
 
 static void on_check_toggled(GtkCheckButton *check, gpointer user_data) {
@@ -194,8 +196,9 @@ GtkWidget *main_window_new(GtkApplication *app) {
     gtk_stack_add_titled(GTK_STACK(stack), timer_view, "timer", "Timer");
     g_object_set_data(G_OBJECT(window), "timer-view-widget", timer_view);
 
-    gtk_stack_add_titled(GTK_STACK(stack), tracker_view_new(window),
-                         "tracker", "Tracker");
+    GtkWidget *tracker_view = tracker_view_new(window);
+    gtk_stack_add_titled(GTK_STACK(stack), tracker_view, "tracker", "Tracker");
+    g_object_set_data(G_OBJECT(window), "tracker-view-widget", tracker_view);
 
     GtkWidget *switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(stack));

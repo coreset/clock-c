@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "controllers/todo_controller.h"
+#include "core/session.h"
 #include "models/todo.h"
 
 typedef struct {
@@ -87,9 +88,11 @@ static void on_play_pause(GtkButton *btn, gpointer user_data) {
             }
         }
         st->started_at_us = g_get_monotonic_time();
+        session_set_active(ctx->todo_id);
     } else {
         st->accumulated_us += g_get_monotonic_time() - st->started_at_us;
         st->started_at_us = 0;
+        session_set_active(0);
     }
     refresh_icons(ctx->tv);
 }
@@ -152,6 +155,7 @@ static GtkWidget *build_row(TimerView *tv, const Todo *todo) {
         if (running && running->started_at_us != 0) {
             running->accumulated_us += g_get_monotonic_time() - running->started_at_us;
             running->started_at_us = 0;
+            if (session_active() == todo->id) session_set_active(0);
         }
         gtk_widget_set_sensitive(play, FALSE);
         gtk_widget_add_css_class(title, "dim-label");

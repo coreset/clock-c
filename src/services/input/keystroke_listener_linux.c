@@ -16,8 +16,9 @@ typedef struct {
 } DeviceEntry;
 
 struct KeystrokeListener {
-    KeystrokeCallback cb;
-    gpointer          user_data;
+    KeystrokeCallback  key_cb;
+    MouseClickCallback mouse_cb;
+    gpointer           user_data;
 
     GThread      *thread;
     gint          stop_flag;
@@ -25,30 +26,38 @@ struct KeystrokeListener {
     GMainContext *main_ctx;
 };
 
+typedef enum { EV_KIND_KEY, EV_KIND_MOUSE } EvKind;
+
 typedef struct {
     KeystrokeListener *l;
+    EvKind             kind;
     char              *name;
 } CallbackData;
 
-static gboolean is_keyboard(struct libevdev *dev) {
+static gboolean is_keyboard_or_mouse(struct libevdev *dev) {
     if (!libevdev_has_event_type(dev, EV_KEY)) return FALSE;
-    return libevdev_has_event_code(dev, EV_KEY, KEY_A) &&
-           libevdev_has_event_code(dev, EV_KEY, KEY_SPACE);
+    return libevdev_has_event_code(dev, EV_KEY, KEY_A) ||
+           libevdev_has_event_code(dev, EV_KEY, BTN_LEFT);
 }
 
 static gboolean dispatch_cb(gpointer data) {
     CallbackData *d = data;
     if (!g_atomic_int_get(&d->l->stop_flag)) {
-        d->l->cb(d->name, d->l->user_data);
+        if (d->kind == EV_KIND_KEY && d->l->key_cb) {
+            d->l->key_cb(d->name, d->l->user_data);
+        } else if (d->kind == EV_KIND_MOUSE && d->l->mouse_cb) {
+            d->l->mouse_cb(d->name, d->l->user_data);
+        }
     }
     g_free(d->name);
     g_free(d);
     return G_SOURCE_REMOVE;
 }
 
-static void post_to_main(KeystrokeListener *l, const char *name) {
+static void post_event(KeystrokeListener *l, EvKind kind, const char *name) {
     CallbackData *d = g_new0(CallbackData, 1);
     d->l = l;
+    d->kind = kind;
     d->name = g_strdup(name);
 
     GSource *src = g_idle_source_new();
@@ -57,7 +66,7 @@ static void post_to_main(KeystrokeListener *l, const char *name) {
     g_source_unref(src);
 }
 
-static gboolean open_keyboards(GArray *devices, GError **error) {
+static gboolean open_devices(GArray *devices, GError **error) {
     DIR *dir = opendir("/dev/input");
     if (!dir) {
         g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
@@ -69,7 +78,7 @@ static gboolean open_keyboards(GArray *devices, GError **error) {
     while ((e = readdir(dir)) != NULL) {
         if (strncmp(e->d_name, "event", 5) != 0) continue;
 
-        char path[256];
+        char path[300];
         snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
 
         int fd = open(path, O_RDONLY | O_NONBLOCK);
@@ -84,7 +93,7 @@ static gboolean open_keyboards(GArray *devices, GError **error) {
             continue;
         }
 
-        if (is_keyboard(dev)) {
+        if (is_keyboard_or_mouse(dev)) {
             DeviceEntry ent = { .fd = fd, .dev = dev };
             g_array_append_val(devices, ent);
         } else {
@@ -101,7 +110,7 @@ static gboolean open_keyboards(GArray *devices, GError **error) {
                         "Run: sudo usermod -aG input $USER, then log out and back in.");
         } else {
             g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_NOENT,
-                        "No keyboard event devices found in /dev/input.");
+                        "No keyboard or mouse devices found in /dev/input.");
         }
         return FALSE;
     }
@@ -122,7 +131,7 @@ static gpointer thread_func(gpointer data) {
 
     GError *err = NULL;
     GArray *devices = g_array_new(FALSE, FALSE, sizeof(DeviceEntry));
-    if (!open_keyboards(devices, &err)) {
+    if (!open_devices(devices, &err)) {
         g_warning("keystroke listener: %s", err->message);
         g_clear_error(&err);
         g_array_free(devices, TRUE);
@@ -160,8 +169,12 @@ static gpointer thread_func(gpointer data) {
 
                 const char *name = libevdev_event_code_get_name(EV_KEY, ev.code);
                 if (!name) continue;
-                if (strncmp(name, "KEY_", 4) == 0) name += 4;
-                post_to_main(l, name);
+
+                if (strncmp(name, "BTN_", 4) == 0) {
+                    post_event(l, EV_KIND_MOUSE, name + 4);
+                } else if (strncmp(name, "KEY_", 4) == 0) {
+                    post_event(l, EV_KIND_KEY, name + 4);
+                }
             } while (read_rc == LIBEVDEV_READ_STATUS_SUCCESS);
         }
     }
@@ -171,9 +184,12 @@ static gpointer thread_func(gpointer data) {
     return NULL;
 }
 
-KeystrokeListener *keystroke_listener_new(KeystrokeCallback cb, gpointer user_data) {
+KeystrokeListener *keystroke_listener_new(KeystrokeCallback  key_cb,
+                                          MouseClickCallback mouse_cb,
+                                          gpointer           user_data) {
     KeystrokeListener *l = g_new0(KeystrokeListener, 1);
-    l->cb = cb;
+    l->key_cb = key_cb;
+    l->mouse_cb = mouse_cb;
     l->user_data = user_data;
     l->wake_pipe[0] = -1;
     l->wake_pipe[1] = -1;
@@ -189,7 +205,7 @@ gboolean keystroke_listener_start(KeystrokeListener *l, GError **error) {
         return FALSE;
     }
     g_atomic_int_set(&l->stop_flag, 0);
-    l->thread = g_thread_new("clock-c-keys", thread_func, l);
+    l->thread = g_thread_new("clock-c-input", thread_func, l);
     return TRUE;
 }
 
@@ -209,8 +225,6 @@ void keystroke_listener_stop(KeystrokeListener *l) {
     if (l->wake_pipe[1] >= 0) close(l->wake_pipe[1]);
     l->wake_pipe[0] = l->wake_pipe[1] = -1;
 
-    /* Drain queued idle callbacks so they fire while the listener is still
-     * valid; stop_flag = 1 makes them skip the user callback. */
     while (g_main_context_pending(l->main_ctx)) {
         g_main_context_iteration(l->main_ctx, FALSE);
     }
